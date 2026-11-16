@@ -87,7 +87,8 @@ function phone_cost_dash($value): float {
 
 $today = date('Y-m-d');
 $monthStart = date('Y-m-01');
-$sevenStart = date('Y-m-d', strtotime('-6 days'));
+$chartDays = 10;
+$chartStart = date('Y-m-d', strtotime($today . ' -' . ($chartDays - 1) . ' days'));
 $messages = [];
 
 $kpi = [
@@ -103,9 +104,9 @@ $kpi = [
 ];
 
 $dailyMap = [];
-for ($i = 6; $i >= 0; $i--) {
-    $d = date('Y-m-d', strtotime("-$i days"));
-    $dailyMap[$d] = ['label' => date('D', strtotime($d)), 'sales' => 0.0, 'profit' => 0.0];
+for ($i = $chartDays - 1; $i >= 0; $i--) {
+    $d = date('Y-m-d', strtotime($today . " -$i days"));
+    $dailyMap[$d] = ['label' => date('j M', strtotime($d)), 'profit' => 0.0];
 }
 $paymentMix = ['Cash' => 0.0, 'Visa / Card' => 0.0, 'Tamara / Tabby' => 0.0, 'Bank Transfer' => 0.0, 'Other' => 0.0];
 $recentSales = [];
@@ -119,10 +120,10 @@ if (table_exists_dash($pdo, 'sales_records')) {
                ($hasImportedProfit ? ", imported_profit" : ", NULL AS imported_profit") .
                " FROM sales_records WHERE sold_at >= ? ORDER BY sold_at ASC, id ASC";
         $stmt = $pdo->prepare($sql);
-        $stmt->execute([$monthStart . ' 00:00:00']);
-        $monthRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $stmt->execute([min($monthStart, $chartStart) . ' 00:00:00']);
+        $salesRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        foreach ($monthRows as $r) {
+        foreach ($salesRows as $r) {
             $date = date('Y-m-d', strtotime($r['sold_at']));
             $qty = max(1, (int)($r['qty_sold'] ?? 1));
             $gross = (float)($r['total_amount'] ?? 0);
@@ -132,8 +133,10 @@ if (table_exists_dash($pdo, 'sales_records')) {
             $cost = ($r['imported_cost'] !== null && $r['imported_cost'] !== '' && is_numeric($r['imported_cost'])) ? (float)$r['imported_cost'] * $qty : 0.0;
             $profit = ($r['imported_profit'] !== null && $r['imported_profit'] !== '' && is_numeric($r['imported_profit'])) ? (float)$r['imported_profit'] : ($gross - $fee - $cost);
 
-            $kpi['month_sales'] += $gross;
-            $kpi['month_profit'] += $profit;
+            if ($date >= $monthStart) {
+                $kpi['month_sales'] += $gross;
+                $kpi['month_profit'] += $profit;
+            }
             if ($date === $today) {
                 $kpi['today_sales'] += $gross;
                 $kpi['today_profit'] += $profit;
@@ -141,7 +144,6 @@ if (table_exists_dash($pdo, 'sales_records')) {
                 $paymentMix[$payment] = ($paymentMix[$payment] ?? 0) + $gross;
             }
             if (isset($dailyMap[$date])) {
-                $dailyMap[$date]['sales'] += $gross;
                 $dailyMap[$date]['profit'] += $profit;
             }
         }
@@ -267,7 +269,7 @@ html[dir="rtl"] .sidebar{inset:0 0 0 auto}html[dir="rtl"] .main{margin-left:0;ma
     </div>
 
     <div class="row g-3 mb-3">
-        <div class="col-xl-8"><div class="panel"><div><h2 class="panel-title">Sales & Profit — Last 7 Days</h2><div class="panel-sub">Daily totals from sales_records</div></div><div class="chart-box"><canvas id="salesChart"></canvas></div></div></div>
+        <div class="col-xl-8"><div class="panel"><div><h2 class="panel-title">Profit — Last <?=$chartDays?> Days</h2><div class="panel-sub">Daily profit from sales records</div></div><div class="chart-box"><canvas id="salesChart"></canvas></div></div></div>
         <div class="col-xl-4"><div class="panel"><div><h2 class="panel-title">Today's Payment Mix</h2><div class="panel-sub">Sales split by payment method</div></div><div class="chart-box"><canvas id="paymentChart"></canvas></div></div></div>
     </div>
 
@@ -287,7 +289,7 @@ html[dir="rtl"] .sidebar{inset:0 0 0 auto}html[dir="rtl"] .main{margin-left:0;ma
 const sidebar=document.getElementById('sidebar');document.getElementById('sidebarToggle')?.addEventListener('click',()=>sidebar.classList.toggle('open'));document.addEventListener('click',e=>{if(window.innerWidth<992&&sidebar.classList.contains('open')&&!sidebar.contains(e.target)&&!e.target.closest('#sidebarToggle'))sidebar.classList.remove('open')});
 Chart.defaults.font.family='Inter, system-ui, -apple-system, Segoe UI, sans-serif';Chart.defaults.color='#6b7280';
 const dailyData=<?=json_encode($dailyChart,JSON_UNESCAPED_UNICODE|JSON_NUMERIC_CHECK)?>;
-new Chart(document.getElementById('salesChart'),{type:'line',data:{labels:dailyData.map(x=>x.label),datasets:[{label:'Sales',data:dailyData.map(x=>x.sales),borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,.08)',fill:true,tension:.35,borderWidth:2,pointRadius:3},{label:'Profit',data:dailyData.map(x=>x.profit),borderColor:'#16a34a',backgroundColor:'rgba(22,163,74,.05)',fill:false,tension:.35,borderWidth:2,pointRadius:3}]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'top',align:'end'}},scales:{y:{beginAtZero:true,grid:{color:'#eef2f7'},ticks:{callback:v=>Number(v).toLocaleString()}},x:{grid:{display:false}}}}});
+new Chart(document.getElementById('salesChart'),{type:'line',data:{labels:dailyData.map(x=>x.label),datasets:[{label:'Profit',data:dailyData.map(x=>x.profit),borderColor:'#16a34a',backgroundColor:'rgba(22,163,74,.05)',fill:false,tension:.35,borderWidth:2,pointRadius:3}]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'top',align:'end'}},scales:{y:{beginAtZero:true,grid:{color:'#eef2f7'},ticks:{callback:v=>Number(v).toLocaleString()}},x:{grid:{display:false}}}}});
 const paymentData=<?=json_encode($paymentChart,JSON_UNESCAPED_UNICODE|JSON_NUMERIC_CHECK)?>;
 new Chart(document.getElementById('paymentChart'),{type:'doughnut',data:{labels:paymentData.map(x=>x.name),datasets:[{data:paymentData.map(x=>x.value),backgroundColor:['#16a34a','#84cc16','#f1506f','#2563eb','#94a3b8'],borderWidth:0,hoverOffset:5}]},options:{responsive:true,maintainAspectRatio:false,cutout:'68%',plugins:{legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:8,padding:16}}}}});
 const inventoryData=<?=json_encode($inventoryChart,JSON_UNESCAPED_UNICODE|JSON_NUMERIC_CHECK)?>;
